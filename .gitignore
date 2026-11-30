@@ -1,0 +1,25 @@
+# Raw data (too large for GitHub, and Kaggle terms do not allow re-distribution)
+data/*
+!data/README.md
+
+# Trained models are rebuilt by running the notebooks (Random Forest files are ~75 MB each)
+models/*.joblib
+
+# Python / Jupyter clutter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# LaTeX build files
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.synctex.gz
+
+# Local editor / tool settings
+.vscode/
+.idea/
+
+# Course PDFs (keep them out of a public repo)
+*.pdf
