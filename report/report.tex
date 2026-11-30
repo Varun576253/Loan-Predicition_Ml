@@ -166,5 +166,100 @@ merged), giving 173 model inputs. Because the preprocessing sits inside the pipe
 fitted on the training set only, no information leaks from the test set. The same code
 (\texttt{src/prep.py}) is used by every notebook and by the user interface.
 
+% ===========================================================================
+\section{Model Benchmarking}
+% ===========================================================================
+\subsection{Models}
+All models receive exactly the same preprocessed inputs and are evaluated on the same test set.
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Model} & \textbf{Idea and settings}\\
+\midrule
+Logistic Regression & Linear model of the log-odds; baseline. \texttt{class\_weight=balanced}.\\
+Decision Tree & One tree of if-then splits chosen by Gini impurity; depth 8, $\geq$100 samples per leaf.\\
+Random Forest & \emph{Bagging}: 200 deep trees on bootstrap samples with random feature subsets ($\sqrt{p}$); votes are averaged. Depth 16.\\
+PCA + LR / PCA + RF & Inputs projected onto the principal components that keep 95\% of the variance (50 of 173 dimensions).\\
+AdaBoost & \emph{Boosting by re-weighting}: 200 depth-2 trees; each new tree concentrates on the samples the previous ones misclassified.\\
+Gradient Boosting & \emph{Boosting by gradients}: 200 depth-3 trees, each fitted to the gradient of the log-loss of the current ensemble (scikit-learn).\\
+XGBoost & Gradient boosting with second-order gradients, regularisation and histogram splits; 400 trees, depth 5, \texttt{scale\_pos\_weight}$\approx$4.\\
+LightGBM & Gradient boosting with leaf-wise tree growth and histogram binning; 400 trees, 31 leaves.\\
+CatBoost & Gradient boosting with symmetric (oblivious) trees and ordered boosting; 400 trees, depth 6.\\
+\bottomrule
+\end{tabularx}
+\caption{The ten benchmarked models.}
+\end{table}
+
+\paragraph{Class imbalance.} Defaulters are 20\% of the data. Models are trained with class weights
+(\texttt{balanced} / \texttt{scale\_pos\_weight} = \#good/\#bad $\approx 4$). AdaBoost and scikit-learn
+Gradient Boosting have no such option. For \emph{all} models the decision threshold is chosen on the
+validation set to maximise F1, so every model is compared at its own best operating point.
+
+\paragraph{Metrics.} \textbf{ROC-AUC} (probability that a random defaulter is ranked above a random
+good borrower) is our main metric because it does not depend on the threshold. \textbf{PR-AUC} focuses
+on the minority class (random baseline = 0.20). \textbf{KS} is the maximum distance between the score
+distributions of good and bad borrowers, the standard metric in credit scoring. \textbf{Recall},
+\textbf{precision} and \textbf{F1} are measured at the chosen threshold, and the \textbf{Brier score}
+measures the quality of the probabilities.
+
+\subsection{Principal Component Analysis}
+PCA on the 173 standardised inputs needs 38 components for 90\%, 50 for 95\% and 77 for 99\% of
+the variance (Figure~\ref{fig:pca_variance}). The first component is dominated by the block of
+missing-indicator columns (older loans miss a whole set of bureau fields), and the second by the size
+of the credit file (number of accounts, credit limits). On the first two components the classes
+overlap almost completely (Figure~\ref{fig:pca_scatter}): the directions with the most variance are
+not the directions that separate defaulters.
+\begin{figure}[H]\centering
+\includegraphics[width=0.62\linewidth]{pca_variance}\hfill
+\includegraphics[width=0.36\linewidth]{pca_scatter}
+\caption{Left: variance explained by the principal components. Right: borrowers on PC1--PC2.}
+\label{fig:pca_variance}\label{fig:pca_scatter}
+\end{figure}
+
+\subsection{Results}
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\textbf{Model} & \textbf{ROC-AUC} & \textbf{PR-AUC} & \textbf{KS} & \textbf{F1} & \textbf{Recall} & \textbf{Precision} & \textbf{Brier}\\
+\midrule
+XGBoost                   & \textbf{0.7320} & \textbf{0.4018} & \textbf{0.3435} & \textbf{0.4509} & 0.611 & 0.357 & 0.205\\
+CatBoost                  & 0.7317 & 0.4014 & 0.3426 & 0.4484 & 0.592 & \textbf{0.361} & 0.207\\
+LightGBM                  & 0.7314 & 0.3999 & 0.3415 & 0.4494 & 0.647 & 0.344 & 0.206\\
+Gradient Boosting         & 0.7287 & 0.3975 & 0.3365 & 0.4464 & 0.639 & 0.343 & \textbf{0.142}\\
+Logistic Regression       & 0.7264 & 0.3891 & 0.3388 & 0.4467 & 0.662 & 0.337 & 0.213\\
+Random Forest             & 0.7226 & 0.3877 & 0.3301 & 0.4412 & 0.655 & 0.333 & 0.190\\
+AdaBoost                  & 0.7217 & 0.3888 & 0.3257 & 0.4392 & 0.636 & 0.335 & 0.167\\
+PCA + Logistic Regression & 0.7206 & 0.3800 & 0.3307 & 0.4406 & 0.669 & 0.329 & 0.214\\
+PCA + Random Forest       & 0.7180 & 0.3781 & 0.3258 & 0.4360 & \textbf{0.705} & 0.316 & 0.185\\
+Decision Tree             & 0.6999 & 0.3559 & 0.2936 & 0.4233 & 0.629 & 0.319 & 0.220\\
+\bottomrule
+\end{tabular}
+\caption{Test-set results (30,000 loans), sorted by ROC-AUC. Recall, precision and F1 are measured at each model's validation-optimal threshold.}
+\label{tab:bench}
+\end{table}
+
+\fig[0.95]{benchmark_roc_pr}{ROC and precision--recall curves on the test set.}
+
+\paragraph{Findings.}
+\begin{itemize}
+  \item The three modern gradient-boosting libraries (XGBoost, CatBoost, LightGBM) are the best and
+        practically tied (ROC-AUC 0.731--0.732, KS $\approx$0.34). The bootstrap confidence intervals
+        in Section~\ref{sec:robust} show that these differences are within noise.
+  \item \textbf{Boosting $>$ bagging $>$ single tree}: boosting reduces bias by correcting errors
+        step by step; the Random Forest reduces the variance of deep trees but gains little here;
+        a single tree (0.700) is clearly the weakest.
+  \item \textbf{Logistic regression is a strong baseline} (0.726): after careful feature engineering
+        most of the signal is nearly monotonic (higher interest rate, higher risk), which a linear
+        model captures well.
+  \item \textbf{PCA costs accuracy} (LR $-$0.006, RF $-$0.005) because it is unsupervised and mixes
+        features.
+  \item An AUC around 0.73 is typical for Lending Club data without leakage: many defaults are caused
+        by events that happen after the loan is issued (job loss, illness) and cannot be predicted
+        from the application.
+  \item Most models catch about 60--70\% of defaulters at a precision of about 34\%. Since
+        the base rate is 20\%, a declined applicant is about 1.7 times more likely than average to
+        default.
+\end{itemize}
+
 
 \end{document}
