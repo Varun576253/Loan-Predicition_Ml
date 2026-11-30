@@ -1,0 +1,170 @@
+\documentclass[11pt,a4paper]{article}
+% ---------------------------------------------------------------------------
+%  Predicting Loan Defaults -- Machine Learning Project Report
+%  Compile with pdfLaTeX (Overleaf: upload this file + the "figures" folder).
+% ---------------------------------------------------------------------------
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{siunitx}
+\sisetup{group-separator={,},group-minimum-digits=4}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black}
+\graphicspath{{figures/}{../figures/}}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcommand{\fig}[3][0.95]{%
+  \begin{figure}[H]\centering\includegraphics[width=#1\linewidth]{#2}\caption{#3}\label{fig:#2}\end{figure}}
+
+\title{\textbf{Predicting Loan Defaults}\\[4pt]
+\large Benchmarking Tree Ensembles, Boosting and PCA on 200,000 Lending Club Borrowers}
+\author{Machine Learning Project -- Team of 5\\[2pt]
+\small Rishi \quad Varun \quad Yashwanth \quad Sankalp \quad Rajdeep}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We build and compare machine-learning models that predict, \emph{at application time}, whether a
+Lending Club borrower will default. From the 2.26 million loans issued in 2007--2018 we keep the
+1,348,099 loans with a final outcome and draw a stratified sample of 200,000 borrowers
+(default rate 19.98\%). Forty post-origination columns that leak the outcome are removed and
+missing values are treated according to their meaning, leaving 81 application-time features.
+Ten models are benchmarked on the same 30,000-loan test set: Logistic Regression, Decision Tree,
+Random Forest, PCA + Logistic Regression, PCA + Random Forest, AdaBoost, Gradient Boosting,
+XGBoost, LightGBM and CatBoost. The gradient-boosting libraries perform best
+(XGBoost ROC-AUC 0.732, KS 0.343), but the margin over a well-prepared logistic regression is
+small (0.726). We carry out all six additional analyses (ablation, visualisation, efficiency,
+robustness, error analysis and explainability), and extend the work with probability calibration,
+a cost-sensitive approval policy with a memo to the Head of Risk, a fairness check, a test on a
+second lender (Prosper), and an interactive Streamlit application integrated with all models.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ===========================================================================
+\section{Problem Statement}
+% ===========================================================================
+A lender must decide, for every applicant, whether to approve a loan. Approving a borrower who
+later defaults loses most of the principal; declining a borrower who would have repaid loses only
+the interest margin. The goal is to estimate the \textbf{probability of default (PD)} of each
+applicant using \emph{only information available when the application is made}, to compare
+several families of machine-learning models, and to turn the predictions into a lending policy.
+
+We frame the task as \textbf{binary classification}:
+\[
+y = \begin{cases} 1 & \text{loan Charged Off / Default}\\ 0 & \text{loan Fully Paid}\end{cases}
+\]
+
+% ===========================================================================
+\section{Dataset}
+% ===========================================================================
+\subsection{Source and suitability}
+\begin{itemize}
+  \item \textbf{Primary dataset: Lending Club accepted loans 2007--2018Q4} (Kaggle,
+        \texttt{wordsforthewise/lending-club}). Lending Club was the largest US peer-to-peer lender;
+        the file contains $\approx$2.26 million loans and 151 columns, one row per borrower.
+        This meets the requirements: a genuine lender, more than 100,000 borrowers and more than 50 features.
+  \item \textbf{Secondary dataset: Prosper Marketplace 2005--2014} (Kaggle,
+        \texttt{henryokam/prosper-loan-data}), 113,937 loans and 81 columns from a different US
+        lender. It is used only to test whether our models generalise to another lender (Section~\ref{sec:prosper}).
+\end{itemize}
+Other candidates were considered: \emph{Home Credit Default Risk} (307,511 applicants, 122
+columns, but many anonymised scores that are hard to interpret) and \emph{Bondora} (European P2P
+lender, raw data not freely downloadable). Lending Club was chosen because its features are
+interpretable, which matters for explainability and for the user interface.
+
+\subsection{Target definition and sampling strategy}
+Loans that are still \emph{Current}, \emph{Late} or \emph{In Grace Period} have no final outcome
+and are removed. The remaining \textbf{1,348,099 finished loans} are labelled as above
+(the ``Does not meet the credit policy'' variants are mapped to the same two classes).
+
+We use a \textbf{stratified random sample of 200,000 borrowers} (seed 42):
+\begin{itemize}
+  \item stratifying on $y$ keeps the default rate identical to the population
+        (19.98\% in both);
+  \item 200,000 rows is twice the required minimum and allows ten models and hundreds of
+        retraining experiments on a 16\,GB laptop;
+  \item the sample covers all issue years 2007--2018 in their natural proportions.
+\end{itemize}
+The data are split \textbf{70/15/15} (stratified) into training (139,999), validation (30,001) and
+test (30,000) sets. The validation set is used only to choose decision thresholds and calibration;
+the test set is used once, for the final results.
+
+\fig[0.85]{eda_target}{Finished loan statuses and the binary target. About one loan in five defaults, so the classes are imbalanced.}
+
+% ===========================================================================
+\section{Exploratory Data Analysis and Preprocessing}
+% ===========================================================================
+\subsection{Data leakage}
+Many columns are recorded \emph{after} the loan was issued: payments received, recoveries,
+collection fees, the borrower's \emph{latest} FICO score, hardship and settlement programmes.
+A model that uses them looks excellent in testing but is useless for a new applicant.
+To prove the leakage we computed the ROC-AUC of each column \emph{on its own}
+(Figure~\ref{fig:eda_leakage}): \texttt{last\_fico\_range\_low} alone reaches 0.94 and
+\texttt{total\_rec\_prncp} 0.88, while the strongest legitimate variable, the interest rate,
+reaches 0.68. All \textbf{40 post-origination columns} are removed, together with IDs, URLs,
+free text (\texttt{desc}, \texttt{emp\_title}, \texttt{title}) and \texttt{zip\_code}.
+The Lending Club \texttt{grade}, \texttt{sub\_grade} and \texttt{int\_rate} are set at application
+time and are therefore kept; their influence is examined in the ablation study.
+
+\fig[0.8]{eda_leakage}{Single-column ROC-AUC. Post-origination columns (orange) predict the outcome far better than any legitimate application variable (blue), which is evidence of leakage.}
+
+\subsection{Missing values}
+109 of the 148 columns contain missing values, and we treat them according to what they \emph{mean}
+(Figure~\ref{fig:eda_missing}):
+\begin{enumerate}
+  \item \textbf{Missing = ``never happened''.} For \texttt{mths\_since\_last\_delinq},
+        \texttt{mths\_since\_last\_record} and six similar columns, a blank means the borrower
+        never had that event. We add a binary flag \texttt{*\_never} and fill the value with 300
+        months. These columns are kept even when 50--83\% empty.
+  \item \textbf{Structurally missing.} A block of bureau variables (\texttt{il\_util},
+        \texttt{open\_acc\_6m}, \ldots) was only collected from late 2015 ($\approx$60\% missing),
+        and joint-application / second-applicant fields are $>$95\% missing. Columns more than 50\%
+        empty are dropped.
+  \item \textbf{Occasional gaps} (\texttt{emp\_length}, \texttt{revol\_util}, \texttt{dti}, \ldots):
+        median imputation \emph{plus} a missing-indicator column, fitted on the training set only.
+        Missing employment length is itself informative: those borrowers default at 26.9\%
+        versus 19.6\%.
+\end{enumerate}
+\fig[0.62]{eda_missing}{Candidate features with the most missing values and how each is treated.}
+
+\subsection{Feature relationships}
+\fig[0.9]{eda_default_by_category}{Default rate by grade, term, home ownership and income verification (dashed line = overall rate).}
+\fig[0.95]{eda_numeric_distributions}{Distributions of key numeric features for repaid (blue) and defaulted (orange) loans.}
+\begin{itemize}
+  \item The default rate rises steadily from grade A to grade G; interest rate is the strongest single signal.
+  \item 60-month loans default about twice as often as 36-month loans.
+  \item Higher FICO and income reduce risk; higher debt-to-income and revolving utilisation increase it.
+  \item \texttt{grade}, \texttt{sub\_grade} and \texttt{int\_rate} are almost perfectly correlated (Figure~\ref{fig:eda_correlation}).
+  \item Default rates vary over time (14\% for 2009--2013 loans, 23\% for 2016--2017), which motivates the temporal robustness test.
+\end{itemize}
+\fig[0.7]{eda_correlation}{Correlation matrix of the main numeric features and the target.}
+
+\subsection{Feature engineering and final pipeline}
+New features: \texttt{credit\_history\_years} (issue date minus first credit line),
+\texttt{fico} (mean of the FICO range), \texttt{loan\_to\_income}, \texttt{installment\_to\_income},
+\texttt{log\_annual\_inc} and the eight \texttt{*\_never} flags. Text fields are converted to numbers
+(\texttt{term}, \texttt{emp\_length}); \texttt{grade} (A--G $\to$ 1--7) and \texttt{sub\_grade}
+(A1--G5 $\to$ 1--35) are encoded ordinally.
+
+The final dataset has \textbf{81 features} (75 numeric, 6 categorical). Each model is a single
+scikit-learn \texttt{Pipeline}: \emph{median imputation + missing indicators + standard scaling}
+for numeric columns, and \emph{one-hot encoding} for categorical columns (categories below 1\%
+merged), giving 173 model inputs. Because the preprocessing sits inside the pipeline and is
+fitted on the training set only, no information leaks from the test set. The same code
+(\texttt{src/prep.py}) is used by every notebook and by the user interface.
+
+
+\end{document}
