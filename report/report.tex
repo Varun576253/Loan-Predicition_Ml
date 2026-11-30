@@ -625,5 +625,102 @@ Decision Tree       & 0.681 & 0.636 & 0.720 & $-$0.084\\
         data a simple, regularised model is the safer starting point.
 \end{itemize}
 
+% ===========================================================================
+\section{User Interface: Loan Default Risk Studio}
+% ===========================================================================
+We built an interactive web application with \textbf{Streamlit} (\texttt{app/app.py}). It loads the ten trained
+pipelines from notebook 02 and uses the same cleaning code (\texttt{src/prep.py}), so the UI is fully integrated
+with the machine-learning pipeline. It is started with \texttt{streamlit run app/app.py}.
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Tab} & \textbf{What the user can do}\\
+\midrule
+Score an applicant & Enter loan, income, credit and behaviour details (or load a typical / random real applicant);
+                     get the calibrated probability of default, the approve/decline decision, the monthly instalment,
+                     the opinion of all ten models, and a chart of the features that drive this particular decision.\\
+What-if analysis   & Vary one input (FICO, DTI, income, loan amount, interest rate, \ldots) and see how the risk of
+                     several models changes; interest rate and grade move together so that applicants stay realistic.\\
+Model comparison   & Benchmark table, ROC curves, accuracy vs.\ training time, robustness, cross-lender and calibration tables.\\
+Policy simulator   & Choose a cost ratio (sidebar); the app computes the cost-optimal threshold and shows approval rate,
+                     default rate, defaulters caught, expected cost and realised profit; the user can move the threshold
+                     and read the memo to the Head of Risk.\\
+Batch scoring      & Upload a CSV in the original Lending Club format (a sample file is provided); every applicant is cleaned,
+                     scored and given a decision; results can be downloaded.\\
+Analysis gallery   & Browse every figure produced by the notebooks, grouped by analysis (EDA, benchmark, A--F, extensions).\\
+\bottomrule
+\end{tabularx}
+\caption{Features of the user interface.}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{ui_score.jpg}\hfill
+\includegraphics[width=0.49\linewidth]{ui_explain.jpg}\\[4pt]
+\includegraphics[width=0.49\linewidth]{ui_whatif.jpg}\hfill
+\includegraphics[width=0.49\linewidth]{ui_policy.jpg}
+\caption{The user interface: applicant form and decision (top left), explanation of a decision (top right),
+what-if analysis (bottom left) and lending-policy simulator (bottom right).}
+\label{fig:ui}
+\end{figure}
+
+\paragraph{Design choices.} The explanation replaces each feature in turn by its typical training value and
+measures the change in risk; this is model-agnostic, so it works for all ten models. The app uses Platt scaling
+for calibration because it is smooth, so small input changes produce small, readable changes in the what-if and
+explanation charts (isotonic regression is equally accurate but piecewise constant).
+
+% ===========================================================================
+\section{Conclusions}
+% ===========================================================================
+\begin{enumerate}
+  \item \textbf{Leakage handling matters most.} With post-origination columns a model looks almost perfect
+        (single-column AUC up to 0.94); without them the realistic ceiling is ROC-AUC $\approx$0.73.
+  \item \textbf{Boosting is best, but only slightly.} XGBoost, CatBoost and LightGBM reach 0.731--0.732; a
+        well-prepared logistic regression reaches 0.726, and the differences between the top five models lie
+        within the bootstrap confidence interval ($\pm$0.007).
+  \item \textbf{PCA is not useful for tree models} and only matches the original features for logistic regression
+        when 40+ components are kept; the highest-variance directions are unrelated to default.
+  \item \textbf{Most of the signal is in a few features}: Lending Club's grade, loan term and loan-to-income. Ten features
+        give 98\% of the full performance.
+  \item \textbf{Simple models are more robust}: logistic regression is the most stable under feature noise, label noise and,
+        above all, transfer to a new lender, where it beats every boosting model.
+  \item \textbf{Efficiency}: modern boosting libraries are $\approx$40$\times$ faster than scikit-learn's Gradient
+        Boosting and AdaBoost; Random Forest produces the largest models.
+  \item \textbf{Business value comes from the decision rule}: with a calibrated model and a threshold matched to the
+        real cost ratio (3\,:\,1), the lender's realised profit on the test loans rises by 52\%.
+\end{enumerate}
+
+\paragraph{Limitations.} (i) Only approved loans are observed (reject inference). (ii) The 25k subset used for
+the retraining experiments ranks models slightly differently from the full data (simple models benefit). (iii)
+The cost ratio ignores funding and servicing costs. (iv) No protected attributes are available, so fairness could
+only be checked through proxies. (v) Hyper-parameters were set by sensible defaults, not by an extensive search.
+
+\paragraph{Future work.} Hyper-parameter tuning with cross-validation; removing duplicate features (e.g.\ keeping
+only \texttt{sub\_grade}) for cleaner explanations; monotonic constraints in the boosting models (risk must not fall
+when DTI rises); survival models that predict \emph{when} a loan defaults; reject inference using the Lending Club
+rejected-applications file.
+
+% ===========================================================================
+\section*{Reproducibility}
+% ===========================================================================
+All code is in the project repository: \texttt{src/} (shared code), \texttt{notebooks/01--05}, \texttt{app/app.py}.
+Install with \texttt{pip install -r requirements.txt}, place the two Kaggle files in \texttt{data/}, run the
+notebooks in order and start the UI with \texttt{streamlit run app/app.py}. All random processes use seed 42.
+
+\section*{References}
+\begin{enumerate}[label={[\arabic*]},leftmargin=*]
+  \item Lending Club loan data 2007--2018Q4, Kaggle dataset \texttt{wordsforthewise/lending-club}.
+  \item Prosper Marketplace loan data 2005--2014, Kaggle dataset \texttt{henryokam/prosper-loan-data}.
+  \item L.~Breiman, ``Random Forests,'' \emph{Machine Learning}, 45(1), 2001.
+  \item Y.~Freund and R.~Schapire, ``A decision-theoretic generalization of on-line learning and an application to boosting,'' \emph{J.\ Computer and System Sciences}, 55(1), 1997.
+  \item J.~H.~Friedman, ``Greedy function approximation: a gradient boosting machine,'' \emph{Annals of Statistics}, 29(5), 2001.
+  \item T.~Chen and C.~Guestrin, ``XGBoost: a scalable tree boosting system,'' \emph{KDD}, 2016.
+  \item G.~Ke et al., ``LightGBM: a highly efficient gradient boosting decision tree,'' \emph{NeurIPS}, 2017.
+  \item L.~Prokhorenkova et al., ``CatBoost: unbiased boosting with categorical features,'' \emph{NeurIPS}, 2018.
+  \item S.~Lundberg and S.-I.~Lee, ``A unified approach to interpreting model predictions,'' \emph{NeurIPS}, 2017.
+  \item J.~Platt, ``Probabilistic outputs for support vector machines,'' \emph{Advances in Large Margin Classifiers}, 1999.
+  \item C.~Elkan, ``The foundations of cost-sensitive learning,'' \emph{IJCAI}, 2001.
+  \item F.~Pedregosa et al., ``Scikit-learn: machine learning in Python,'' \emph{JMLR}, 12, 2011.
+\end{enumerate}
 
 \end{document}
