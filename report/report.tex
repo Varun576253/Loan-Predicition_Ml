@@ -44,8 +44,8 @@ Ten models are benchmarked on the same 30,000-loan test set: Logistic Regression
 Random Forest, PCA + Logistic Regression, PCA + Random Forest, AdaBoost, Gradient Boosting,
 XGBoost, LightGBM and CatBoost. The gradient-boosting libraries perform best
 (XGBoost ROC-AUC 0.732, KS 0.343), but the margin over a well-prepared logistic regression is
-small (0.726). We carry out all six additional analyses (ablation, visualisation, efficiency,
-robustness, error analysis and explainability), and extend the work with probability calibration,
+small (0.726). We visualise predicted risk and observed defaults, compare computational costs,
+and examine which borrowers the models misclassify. We extend the work with probability calibration,
 a cost-sensitive approval policy with a memo to the Head of Risk, a fairness check, a test on a
 second lender (Prosper), and an interactive Streamlit application integrated with all models.
 \end{abstract}
@@ -117,7 +117,7 @@ To prove the leakage we computed the ROC-AUC of each column \emph{on its own}
 reaches 0.68. All \textbf{40 post-origination columns} are removed, together with IDs, URLs,
 free text (\texttt{desc}, \texttt{emp\_title}, \texttt{title}) and \texttt{zip\_code}.
 The Lending Club \texttt{grade}, \texttt{sub\_grade} and \texttt{int\_rate} are set at application
-time and are therefore kept; their influence is examined in the ablation study.
+time and are therefore kept.
 
 \fig[0.8]{eda_leakage}{Single-column ROC-AUC. Post-origination columns (orange) predict the outcome far better than any legitimate application variable (blue), which is evidence of leakage.}
 
@@ -148,7 +148,7 @@ time and are therefore kept; their influence is examined in the ablation study.
   \item 60-month loans default about twice as often as 36-month loans.
   \item Higher FICO and income reduce risk; higher debt-to-income and revolving utilisation increase it.
   \item \texttt{grade}, \texttt{sub\_grade} and \texttt{int\_rate} are almost perfectly correlated (Figure~\ref{fig:eda_correlation}).
-  \item Default rates vary over time (14\% for 2009--2013 loans, 23\% for 2016--2017), which motivates the temporal robustness test.
+  \item Default rates vary over time (14\% for 2009--2013 loans and 23\% for 2016--2017).
 \end{itemize}
 \fig[0.7]{eda_correlation}{Correlation matrix of the main numeric features and the target.}
 
@@ -243,8 +243,7 @@ Decision Tree             & 0.6999 & 0.3559 & 0.2936 & 0.4233 & 0.629 & 0.319 & 
 \paragraph{Findings.}
 \begin{itemize}
   \item The three modern gradient-boosting libraries (XGBoost, CatBoost, LightGBM) are the best and
-        practically tied (ROC-AUC 0.731--0.732, KS $\approx$0.34). The bootstrap confidence intervals
-        in Section~\ref{sec:robust} show that these differences are within noise.
+        have similar observed scores (ROC-AUC 0.731--0.732, KS $\approx$0.34).
   \item \textbf{Boosting $>$ bagging $>$ single tree}: boosting reduces bias by correcting errors
         step by step; the Random Forest reduces the variance of deep trees but gains little here;
         a single tree (0.700) is clearly the weakest.
@@ -264,50 +263,9 @@ Decision Tree             & 0.6999 & 0.3559 & 0.2936 & 0.4233 & 0.629 & 0.319 & 
 % ===========================================================================
 \section{Additional Analyses}
 % ===========================================================================
-All six analyses (A--F) were carried out across all ten models. Experiments that \emph{retrain}
-models use one fixed stratified subset of 25,000 training rows (the same for every model and
-configuration), because sklearn Gradient Boosting and AdaBoost need $\approx$7 minutes per fit on the full
-training set; all experiments are evaluated on the full 30,000-loan test set.
-
-% ---------------------------------------------------------------------------
-\subsection{A. Feature Analysis and Ablation Studies}
-% ---------------------------------------------------------------------------
-\paragraph{A1 -- Group ablation.} Features were grouped into five families and each family was
-removed in turn (Figure~\ref{fig:A_group_ablation}).
-\fig{A_group_ablation}{Test ROC-AUC for each feature configuration (left) and change relative to all features (right).}
-\begin{itemize}
-  \item Removing the \textbf{loan terms} (amount, term, instalment, purpose, loan-to-income) hurts most:
-        $-0.012$ to $-0.019$ AUC.
-  \item Removing \textbf{LC's risk grade} costs $-0.005$ to $-0.013$: the grade is built from the credit file,
-        so other features can partly reconstruct it.
-  \item Income, credit history and debt groups are individually \textbf{redundant} ($\leq$0.006).
-  \item \textbf{Only the 3 grade features} reach AUC $\approx$0.685--0.690 ($\approx$95\% of the full model):
-        our models add about $+0.03$ AUC on top of Lending Club's own grade.
-  \item The \textbf{Decision Tree improves} with fewer features (0.674 $\to$ 0.687), showing that a single tree overfits noisy inputs.
-\end{itemize}
-
-\paragraph{A2 -- Feature selection.} Features were ranked by permutation importance and only the
-top-$k$ were kept. The \textbf{top 10 features give $\approx$98\% of the full AUC} for every model and 40
-features match all 81 (Figure~\ref{fig:A_topk_features}): a much smaller and more explainable model would
-be almost as accurate.
-
-\paragraph{A3 -- Dimensionality reduction.} With 2 principal components the AUC is $\approx$0.53, almost
-random, because the directions of highest variance are unrelated to default (PCA never sees the target).
-Logistic regression recovers its full accuracy at 40--80 components, but \textbf{tree models lose
-accuracy with PCA} (Decision Tree $-0.02$, XGBoost $-0.006$): trees split one original feature at a time,
-and rotated axes mix features together (Figure~\ref{fig:A_pca_components}).
-
-\begin{figure}[H]\centering
-\includegraphics[width=0.49\linewidth]{A_topk_features}\hfill
-\includegraphics[width=0.49\linewidth]{A_pca_components}
-\caption{Left: ROC-AUC vs.\ number of selected features. Right: ROC-AUC vs.\ number of PCA components (dotted = without PCA).}
-\label{fig:A_topk_features}\label{fig:A_pca_components}
-\end{figure}
-
-\paragraph{A4 -- Missing-value information.} Removing all \texttt{*\_never} flags and missing-indicator
-columns lowers AUC by 0.002--0.003 for the linear and PCA models and by $\approx$0.002 for Random Forest,
-AdaBoost and LightGBM. XGBoost, CatBoost and Gradient Boosting are unaffected because they can split on
-the filled values themselves. Treating missingness as information never hurts and helps the simpler models.
+These analyses compare predicted risk, computational efficiency and classification errors across the
+ten benchmarked models. The training-time experiment uses stratified subsets from 5,000 to 40,000
+training rows and includes timings from the full benchmark.
 
 % ---------------------------------------------------------------------------
 \subsection{B. Data and Prediction Visualisation}
@@ -380,34 +338,6 @@ Decision Tree       & 0.6999 & 12.7  & 6.1   & 0.04  & 1 tree, 407 nodes\\
 \end{itemize}
 
 % ---------------------------------------------------------------------------
-\subsection{D. Robustness and Sensitivity Analysis}\label{sec:robust}
-% ---------------------------------------------------------------------------
-\begin{figure}[H]\centering
-\includegraphics[width=0.49\linewidth]{D_data_reduction}\hfill
-\includegraphics[width=0.49\linewidth]{D_feature_noise}\\[4pt]
-\includegraphics[width=0.49\linewidth]{D_label_noise}\hfill
-\includegraphics[width=0.49\linewidth]{D_stability}
-\caption{Robustness: training-set size (top left), Gaussian noise in input features (top right),
-flipped training labels (bottom left), and stability across CV folds and bootstrap resamples (bottom right).}
-\label{fig:robust}
-\end{figure}
-\begin{itemize}
-  \item \textbf{D1 Data reduction:} boosting libraries gain the most from more data (+0.05 AUC from 5k to 140k rows),
-        logistic regression only +0.02. With $\leq$20k rows simple models are as good or better.
-  \item \textbf{D2 Feature noise:} linear models are the most robust (LR $-0.001$ at $\sigma=0.1$; PCA + LR most stable of all).
-        Tree models are fragile to even tiny noise (XGBoost 0.732 $\to$ 0.713 at $\sigma=0.05$) because many inputs are
-        integers and trees split exactly between them.
-  \item \textbf{D3 Label noise:} with 30\% of labels flipped, LightGBM loses 0.091 and XGBoost 0.078 AUC, but LR only 0.033
-        and Random Forest 0.025. Boosting treats wrong labels as errors to correct and learns the noise; bagging averages it away.
-  \item \textbf{D4 Stability:} the 95\% bootstrap interval of the test AUC is about $\pm$0.007. The intervals of the top five models
-        overlap, so their ranking is not statistically clear-cut; only the Decision Tree is clearly worse. CV standard deviations
-        are 0.003 (boosting libraries) to 0.008 (Decision Tree).
-  \item \textbf{D5 Distribution shift:} models trained on loans up to 2015 lose 0.013--0.026 AUC on 2016--2018 loans, while the default
-        rate rose from 18.5\% to 22.4\% (Figure~\ref{fig:D_time_shift}). Models must be monitored and re-trained.
-\end{itemize}
-\fig[0.75]{D_time_shift}{Models trained on loans issued up to 2015, tested on the same period and on 2016--2018 loans.}
-
-% ---------------------------------------------------------------------------
 \subsection{E. Error Analysis}
 % ---------------------------------------------------------------------------
 \fig{E_error_by_segment}{Error rate of every model by grade, FICO band and income quintile.}
@@ -443,34 +373,6 @@ Easy good (all approved)           & 12,319 & B & 9.4  & 707 & 71,060 & 15.1 & 3
 \caption{Median profile of borrowers on whom all models agree (test set).}
 \label{tab:hard}
 \end{table}
-
-% ---------------------------------------------------------------------------
-\subsection{F. Model Interpretability and Explainability}
-% ---------------------------------------------------------------------------
-\fig[0.95]{F_permutation_importance}{Permutation importance (drop in ROC-AUC $\times$1000 when a feature is shuffled) for every model.}
-\begin{itemize}
-  \item For all tree models the top drivers are \textbf{sub\_grade/grade} and \textbf{term}, followed by loan-to-income,
-        debt-to-income, accounts opened in the last 24 months, employment length and loan amount. The single Decision Tree
-        relies almost entirely on \texttt{grade}.
-  \item \textbf{SHAP} (Figure~\ref{fig:F_shap_beeswarm}) adds the \emph{direction}: a higher sub-grade, a 60-month term,
-        high DTI, high loan-to-income and many recent accounts push the risk up; high FICO, a mortgage and a long time since
-        the last credit inquiry push it down. Waterfall plots (Figure~\ref{fig:F_shap_waterfall_high_risk}) explain single decisions.
-  \item \textbf{Partial dependence} (Figure~\ref{fig:F_partial_dependence}): risk falls with FICO and rises with DTI and loan amount
-        for every model. Trees show steps and plateaus (DTI matters mostly between 10 and 25; the FICO effect flattens above
-        $\approx$760), while logistic regression can only draw straight lines.
-  \item \textbf{Caution -- collinearity.} Logistic regression shows risk \emph{falling} with interest rate and very large
-        importances for pairs such as \texttt{mths\_since\_recent\_inq} / \texttt{\_never}. \texttt{int\_rate} is almost a copy of
-        \texttt{sub\_grade}, and a filled value is 300 exactly when its flag is 1, so the model assigns large opposite
-        coefficients that cancel out. Partial dependence and permutation importance change one feature while keeping its
-        ``twin'' fixed, a combination that never occurs in real data. Correlated features must be interpreted as a group.
-\end{itemize}
-\begin{figure}[H]\centering
-\includegraphics[width=0.48\linewidth]{F_shap_beeswarm}\hfill
-\includegraphics[width=0.50\linewidth]{F_shap_waterfall_high_risk}
-\caption{Left: SHAP summary for LightGBM. Right: SHAP explanation of the riskiest borrower in the sample.}
-\label{fig:F_shap_beeswarm}\label{fig:F_shap_waterfall_high_risk}
-\end{figure}
-\fig[0.95]{F_partial_dependence}{Centred partial dependence of P(default) on six inputs for all models.}
 
 % ===========================================================================
 \section{Extensions}
@@ -642,13 +544,13 @@ Score an applicant & Enter loan, income, credit and behaviour details (or load a
                      the opinion of all ten models, and a chart of the features that drive this particular decision.\\
 What-if analysis   & Vary one input (FICO, DTI, income, loan amount, interest rate, \ldots) and see how the risk of
                      several models changes; interest rate and grade move together so that applicants stay realistic.\\
-Model comparison   & Benchmark table, ROC curves, accuracy vs.\ training time, robustness, cross-lender and calibration tables.\\
+Model comparison   & Benchmark table, ROC curves, accuracy vs.\ training time, cross-lender and calibration tables.\\
 Policy simulator   & Choose a cost ratio (sidebar); the app computes the cost-optimal threshold and shows approval rate,
                      default rate, defaulters caught, expected cost and realised profit; the user can move the threshold
                      and read the memo to the Head of Risk.\\
 Batch scoring      & Upload a CSV in the original Lending Club format (a sample file is provided); every applicant is cleaned,
                      scored and given a decision; results can be downloaded.\\
-Analysis gallery   & Browse every figure produced by the notebooks, grouped by analysis (EDA, benchmark, A--F, extensions).\\
+Analysis gallery   & Browse figures for data and prediction visualisation (B), model efficiency (C) and error analysis (E).\\
 \bottomrule
 \end{tabularx}
 \caption{Features of the user interface.}
@@ -675,23 +577,20 @@ explanation charts (isotonic regression is equally accurate but piecewise consta
 \begin{enumerate}
   \item \textbf{Leakage handling matters most.} With post-origination columns a model looks almost perfect
         (single-column AUC up to 0.94); without them the realistic ceiling is ROC-AUC $\approx$0.73.
-  \item \textbf{Boosting is best, but only slightly.} XGBoost, CatBoost and LightGBM reach 0.731--0.732; a
-        well-prepared logistic regression reaches 0.726, and the differences between the top five models lie
-        within the bootstrap confidence interval ($\pm$0.007).
-  \item \textbf{PCA is not useful for tree models} and only matches the original features for logistic regression
-        when 40+ components are kept; the highest-variance directions are unrelated to default.
-  \item \textbf{Most of the signal is in a few features}: Lending Club's grade, loan term and loan-to-income. Ten features
-        give 98\% of the full performance.
-  \item \textbf{Simple models are more robust}: logistic regression is the most stable under feature noise, label noise and,
-        above all, transfer to a new lender, where it beats every boosting model.
+  \item \textbf{Boosting has the highest observed ROC-AUC.} XGBoost, CatBoost and LightGBM reach 0.731--0.732,
+        and logistic regression reaches 0.726.
+  \item \textbf{Predicted-risk deciles separate borrowers.} Observed default rates are about 4--5\% in the
+        lowest decile and 46--48\% in the highest.
+  \item \textbf{The models often make the same errors.} Missed defaults dominate in the safest grades,
+        while false declines are common among repaid borrowers in the riskiest grades.
   \item \textbf{Efficiency}: modern boosting libraries are $\approx$40$\times$ faster than scikit-learn's Gradient
         Boosting and AdaBoost; Random Forest produces the largest models.
   \item \textbf{Business value comes from the decision rule}: with a calibrated model and a threshold matched to the
         real cost ratio (3\,:\,1), the lender's realised profit on the test loans rises by 52\%.
 \end{enumerate}
 
-\paragraph{Limitations.} (i) Only approved loans are observed (reject inference). (ii) The 25k subset used for
-the retraining experiments ranks models slightly differently from the full data (simple models benefit). (iii)
+\paragraph{Limitations.} (i) Only approved loans are observed (reject inference). (ii) The cross-lender experiment
+uses a stratified subset of 25,000 training loans and 19 shared features. (iii)
 The cost ratio ignores funding and servicing costs. (iv) No protected attributes are available, so fairness could
 only be checked through proxies. (v) Hyper-parameters were set by sensible defaults, not by an extensive search.
 
@@ -717,7 +616,6 @@ notebooks in order and start the UI with \texttt{streamlit run app/app.py}. All 
   \item T.~Chen and C.~Guestrin, ``XGBoost: a scalable tree boosting system,'' \emph{KDD}, 2016.
   \item G.~Ke et al., ``LightGBM: a highly efficient gradient boosting decision tree,'' \emph{NeurIPS}, 2017.
   \item L.~Prokhorenkova et al., ``CatBoost: unbiased boosting with categorical features,'' \emph{NeurIPS}, 2018.
-  \item S.~Lundberg and S.-I.~Lee, ``A unified approach to interpreting model predictions,'' \emph{NeurIPS}, 2017.
   \item J.~Platt, ``Probabilistic outputs for support vector machines,'' \emph{Advances in Large Margin Classifiers}, 1999.
   \item C.~Elkan, ``The foundations of cost-sensitive learning,'' \emph{IJCAI}, 2001.
   \item F.~Pedregosa et al., ``Scikit-learn: machine learning in Python,'' \emph{JMLR}, 12, 2011.

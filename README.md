@@ -11,8 +11,8 @@ Predict which Lending Club borrowers will default, using only information availa
 | `src/plot_style.py` | Shared colours / figure saving | Rishi |
 | `notebooks/01_eda_preprocessing.ipynb` | EDA, leakage proof, missing values, split | Rishi |
 | `notebooks/02_model_benchmarking.ipynb` | PCA, Decision Tree, Random Forest, AdaBoost, Gradient Boosting, XGBoost, LightGBM, CatBoost (+ LR baseline) | Yashwanth |
-| `notebooks/03_analyses_A_B_C.ipynb` | A Ablation · B Visualisation · C Efficiency | Sankalp |
-| `notebooks/04_analyses_D_E_F.ipynb` | D Robustness · E Error analysis · F Explainability | Rajdeep |
+| `notebooks/03_analyses_B_C.ipynb` | B Visualisation · C Efficiency | Sankalp |
+| `notebooks/04_analysis_E.ipynb` | E Error analysis | Rajdeep |
 | `notebooks/05_extensions.ipynb` | Calibration, cost-sensitive lending + memo, fairness, Prosper cross-lender test | Rajdeep |
 | `app/app.py` | Streamlit UI | Varun |
 | `figures/` | every figure (used by the report) | from each notebook's owner |
@@ -56,8 +56,9 @@ Predict which Lending Club borrowers will default, using only information availa
 
 Highlights:
 - **Leakage:** with post-loan columns, a single column alone reaches an AUC of 0.94. Without them, the realistic ceiling is about 0.73.
-- **Few features carry most of the signal:** the top 10 features give 98% of the full performance. Lending Club's own grade alone gives 95%.
-- **Robustness:** logistic regression is the most robust model. It handles feature noise and label noise best, and it transfers best to another lender (Prosper).
+- **Visualisation:** across models, the lowest predicted-risk decile defaults at around 4–5%, while the highest defaults at around 46–48%.
+- **Efficiency:** logistic regression has the smallest saved pipeline. Random forest has the largest.
+- **Error analysis:** the models tend to misclassify the same borrowers, and the type of error varies by lending grade.
 - **Cost ratio:** the cash flows in the data imply a ratio of about **3:1**, not 10:1. With the cost-optimal threshold, the realised profit on the test loans rises by **52%**: $18.6M vs. $12.2M when approving everyone.
 
 ## The app (`streamlit run app/app.py`)
@@ -66,10 +67,10 @@ Highlights:
 |---|---|
 | Score an applicant | Gives the probability of default, an approve/decline decision and the main drivers of that decision. You can choose any of the 10 models. |
 | What-if | Changes one input and plots how the risk changes, for several models at once. |
-| Model comparison | Shows the benchmark table, ROC curves, accuracy vs. cost, robustness and the cross-lender results. |
+| Model comparison | Shows the benchmark table, ROC curves, accuracy vs. training time, calibration and cross-lender results. |
 | Policy simulator | Lets you set the cost ratio and threshold, then shows approval rate, default rate and profit. Includes the memo to the Head of Risk. |
 | Batch scoring | Scores an uploaded CSV in Lending Club format and lets you download the decisions. |
-| Analysis gallery | Shows every figure from the notebooks. |
+| Analysis gallery | Shows figures for B (data and prediction visualisation), C (model efficiency) and E (error analysis). |
 
 ## Key design decisions
 
@@ -81,4 +82,4 @@ Highlights:
   - Everything else gets median imputation plus a missing-indicator column.
 - **Split:** 70/15/15, stratified. The threshold and the calibration are chosen on the validation set. The test set is used only for the final numbers.
 - **Imbalance:** class weights / `scale_pos_weight`, plus a decision threshold tuned on the validation set.
-- **Retraining experiments:** analyses A, D and the Prosper test use one fixed 25k stratified training subset, the same for every model. This is needed because sklearn Gradient Boosting and AdaBoost take about 7 minutes per fit on the full data.
+- **Retraining experiments:** analysis C measures training time on stratified subsets from 5,000 to 40,000 rows and uses the benchmark for full-size training times. The Prosper experiment uses the same stratified 25,000-row Lending Club subset for every model.

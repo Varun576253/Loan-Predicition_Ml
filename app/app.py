@@ -8,10 +8,10 @@ Tabs
 ----
 1. Score an applicant   : form -> P(default) -> approve/decline -> explanation
 2. What-if analysis     : change one input and watch the risk change (all models)
-3. Model comparison     : benchmark table, ROC curves, efficiency, robustness
+3. Model comparison     : benchmark table, ROC curves, efficiency, calibration, cross-lender results
 4. Policy simulator     : pick a cost ratio -> best threshold -> effect on the loan book
 5. Batch scoring        : upload a CSV of applicants -> download decisions
-6. Analysis gallery     : every figure produced by the notebooks
+6. Analysis gallery     : visualisation, efficiency and error analysis figures (B, C, E)
 """
 import sys
 import json
@@ -152,23 +152,23 @@ with tabs[0]:
         loan_amnt = st.number_input("Loan amount ($)", 500, 40000, int(a["loan_amnt"]), step=500)
         term = st.radio("Term (months)", [36, 60], index=0 if a["term"] == 36 else 1, horizontal=True)
         sub_grade = st.selectbox("LC sub-grade", grades, index=int(a["sub_grade"]) - 1)
-        int_rate = st.slider("Interest rate (%)", 5.0, 31.0, float(a["int_rate"]), 0.1)
+        int_rate = st.number_input("Interest rate (%)", 5.0, 31.0, float(a["int_rate"]), step=0.1, format="%.2f")
         purposes = sorted(X_TRAIN["purpose"].unique())
         purpose = st.selectbox("Purpose", purposes, index=purposes.index(a["purpose"]) if a["purpose"] in purposes else 0)
     with f2:
         st.markdown("**Income & employment**")
         annual_inc = st.number_input("Annual income ($)", 0, 1_000_000, int(a["annual_inc"]), step=1000)
-        emp_length = st.slider("Employment length (years, 10 = 10+)", 0, 10, int(np.nan_to_num(a["emp_length"], nan=5)))
+        emp_length = st.number_input("Employment length (years, 10 = 10+)", 0, 10, int(a["emp_length"]), step=1)
         homes = ["MORTGAGE", "RENT", "OWN"]
         home = st.selectbox("Home ownership", homes, index=homes.index(a["home_ownership"]) if a["home_ownership"] in homes else 0)
         vs = sorted(X_TRAIN["verification_status"].unique())
         verif = st.selectbox("Income verification", vs, index=vs.index(a["verification_status"]) if a["verification_status"] in vs else 0)
     with f3:
         st.markdown("**Credit profile**")
-        fico = st.slider("FICO score", 600, 850, int(a["fico"]))
-        dti = st.slider("Debt-to-income ratio (%)", 0.0, 60.0, float(min(a["dti"], 60)), 0.1)
-        revol_util = st.slider("Revolving utilisation (%)", 0.0, 150.0, float(np.nan_to_num(a["revol_util"], nan=50)), 0.5)
-        chy = st.slider("Credit history (years)", 0.0, 60.0, float(np.nan_to_num(a["credit_history_years"], nan=15)), 0.5)
+        fico = st.number_input("FICO score", 600, 850, int(a["fico"]), step=1)
+        dti = st.number_input("Debt-to-income ratio (%)", 0.0, 60.0, float(a["dti"]), step=0.1, format="%.2f")
+        revol_util = st.number_input("Revolving utilisation (%)", 0.0, 150.0, float(a["revol_util"]), step=0.5, format="%.2f")
+        chy = st.number_input("Credit history (years)", 0.0, 60.0, float(a["credit_history_years"]), step=0.5, format="%.2f")
     with f4:
         st.markdown("**Recent behaviour**")
         inq = st.number_input("Credit inquiries, last 6 months", 0, 30, int(np.nan_to_num(a["inq_last_6mths"])))
@@ -282,9 +282,7 @@ with tabs[2]:
         ax.set_xscale("log"); ax.set_xlabel("Training time (s, log)"); ax.set_ylabel("ROC-AUC")
         ax.set_title("Accuracy vs. training cost")
         st.pyplot(fig)
-    extra = {"Robustness – stability (CV & bootstrap)": "robust_stability.csv",
-             "Robustness – trained ≤2015, tested later": "robust_time_shift.csv",
-             "Cross-lender test (Prosper)": "cross_lender.csv",
+    extra = {"Cross-lender test (Prosper)": "cross_lender.csv",
              "Calibration (Brier before/after)": "calibration_all.csv"}
     for title, f in extra.items():
         if (MD / f).exists():
@@ -354,13 +352,9 @@ with tabs[4]:
 # 6. Gallery of analysis figures
 # ============================================================================
 with tabs[5]:
-    sections = {"EDA": "eda_", "Benchmark & PCA": ("benchmark", "pca", "decision"),
-                "A · Ablation": "A_", "B · Visualisation": "B_", "C · Efficiency": "C_",
-                "D · Robustness": "D_", "E · Error analysis": "E_", "F · Explainability": "F_",
-                "Extensions": "X_"}
+    sections = {"B · Visualisation": "B_", "C · Efficiency": "C_", "E · Error analysis": "E_"}
     sec = st.radio("Section", list(sections), horizontal=True)
-    prefixes = sections[sec] if isinstance(sections[sec], tuple) else (sections[sec],)
-    figs = sorted(f for f in prep.FIG_DIR.glob("*.png") if f.name.startswith(prefixes))
+    figs = sorted(prep.FIG_DIR.glob(f"{sections[sec]}*.png"))
     for f in figs:
         st.markdown(f"**{f.stem}**")
         st.image(str(f), use_container_width=True)

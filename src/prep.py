@@ -297,25 +297,3 @@ def split_data(X, y, test_size=0.15, val_size=0.15):
     X_train, X_val, y_train, y_val = train_test_split(
         X_tmp, y_tmp, test_size=rel_val, stratify=y_tmp, random_state=RANDOM_STATE)
     return X_train, X_val, X_test, y_train, y_val, y_test
-
-
-# Human-readable groups of features (used in ablation + the report)
-FEATURE_GROUPS = {
-    "LC risk grade (grade, sub_grade, int_rate)": ["grade", "sub_grade", "int_rate"],
-    "Loan terms (amount, term, installment, purpose)":
-        ["loan_amnt", "term", "installment", "purpose", "loan_to_income",
-         "installment_to_income"],
-    "Income & employment":
-        ["annual_inc", "log_annual_inc", "emp_length", "verification_status",
-         "home_ownership"],
-    "Credit score & history":
-        ["fico", "credit_history_years", "delinq_2yrs", "inq_last_6mths",
-         "pub_rec", "pub_rec_bankruptcies", "mths_since_last_delinq",
-         "mths_since_last_record", "mths_since_last_delinq_never",
-         "mths_since_last_record_never"],
-    "Debt & utilisation":
-        ["dti", "revol_bal", "revol_util", "bc_util", "tot_cur_bal",
-         "total_rev_hi_lim", "avg_cur_bal", "bc_open_to_buy", "all_util",
-         "il_util", "total_bal_ex_mort", "tot_hi_cred_lim", "total_bc_limit",
-         "total_il_high_credit_limit"],
-}

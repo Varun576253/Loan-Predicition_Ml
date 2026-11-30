@@ -1,0 +1,434 @@
+% Compile from the Loan-Prediction repository root with pdfLaTeX twice:
+%   pdflatex -interaction=nonstopmode -halt-on-error report/report_draft1.tex
+% On Overleaf, keep the repository layout and set report/report_draft1.tex
+% as the main document, or upload this file alongside the figures/ folder.
+% Before submission, fill in the team details below and export the PDF as
+% <Problem ID>_<Team Name>.pdf (PID5_<Team Name>.pdf using the PID label).
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=24mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\definecolor{linkblue}{HTML}{164E73}
+\hypersetup{colorlinks=true,allcolors=linkblue,
+  pdftitle={Predicting Loan Defaults},pdfsubject={Machine Learning Final Project, PID 5}}
+\graphicspath{{figures/}{../figures/}}
+\setcounter{tocdepth}{1}
+
+\newcommand{\teamname}{[Team name]}
+\newcommand{\memberone}{[Member 1 name and roll number]}
+\newcommand{\membertwo}{[Member 2 name and roll number]}
+\newcommand{\memberthree}{[Member 3 name and roll number]}
+\newcommand{\memberfour}{[Member 4 name and roll number]}
+
+\title{\textbf{Predicting Loan Defaults}\\[0.35em]
+  \large Machine Learning Final Project \enspace\textbar\enspace PID 5}
+\author{\teamname\\[0.4em]
+  \small\memberone\qquad\membertwo\\
+  \small\memberthree\qquad\memberfour}
+\date{November 2026 \enspace\textbar\enspace Draft 1}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We benchmarked ten classifiers for loan default on a stratified sample of
+200,000 resolved Lending Club loans. We excluded post-origination information,
+preserved informative missingness, and used 81 engineered and retained features.
+On 30,000 held-out loans, XGBoost achieved the highest observed ROC-AUC
+(0.7320) and average precision (0.4018). Logistic regression reached 0.7264
+ROC-AUC with a 0.012 MB serialized pipeline. Across all ten models, we
+compared predicted risk with observed default rates, measured computing costs,
+and examined overlap in classification errors. For calibrated XGBoost, a
+validation-selected threshold of 0.25 at a 3-to-1 cost ratio yielded
+\$18.58 million in historical net receipts, compared with \$12.22 million when
+retaining all recorded loans.
+The Streamlit interface integrates the trained pipelines for individual and batch
+scoring, model comparison, and policy simulation.
+\end{abstract}
+
+\tableofcontents
+\clearpage
+
+\section{Problem statement}
+
+The objective is to estimate a borrower's probability of default before a final
+lending decision. An approved loan that defaults can generate a principal loss.
+Declining a loan that would have been repaid sacrifices its potential margin.
+We first evaluate how well the models rank and classify loans, then evaluate
+how calibrated probabilities can inform a cost-based decision rule.
+
+The binary target is $y=1$ for \emph{Charged Off} or \emph{Default} and $y=0$ for
+\emph{Fully Paid}. The corresponding out-of-policy status variants are mapped
+to the same classes. The benchmark assumes the proposed loan terms and Lending
+Club's internal grade, sub-grade, and quoted interest rate are available at
+scoring. This assumption places the model after initial underwriting and
+pricing.
+
+\section{Dataset, EDA, and preprocessing}
+
+\subsection{Source, sampling, and splits}
+
+The Lending Club accepted-loan data cover originations from 2007 through
+2018 Q4 \cite{lendingclub}. The source contains approximately 2.26 million
+loan records. We restrict modelling to the 1,348,099 records with a resolved
+status. For example, current and late loans have uncertain final outcomes and
+are excluded. The observation unit is a loan record. The available fields
+provide no verified unique-borrower count for the sample.
+
+We draw 200,000 resolved loans via target-stratified random sampling with seed
+42. The default rate is 19.98\% in both the full resolved population and the
+sample to two decimal places. The sample size makes repeated experiments
+feasible while preserving the class balance and retaining records across
+origination years. We use a target-stratified 70/15/15 split, with 139,999
+training, 30,001 validation, and 30,000 test records. Validation predictions
+are used for threshold selection and calibration. The test split provides the
+reported evaluation and diagnostic results.
+
+\subsection{Exploration and leakage audit}
+
+Default rates rose across Lending Club's grades and were higher for 60-month
+loans than for 36-month loans. Grade, sub-grade, and interest rate were strongly
+related. Defaults also varied by vintage. Among resolved sampled loans, the
+rate was 20.1\% for 2015 originations and 23.3\% for 2016. The newest vintages
+have shorter observation windows, which makes their resolved cases more
+selective.
+
+The leakage audit compared the direction-adjusted single-feature ROC-AUC of
+candidate fields. The latest recorded FICO range and principal received had
+ROC-AUCs of 0.939 and 0.876, compared with 0.682 for the quoted interest rate
+(Figure~\ref{fig:leakage}). We excluded post-origination payment, recovery,
+collection, hardship, and settlement fields. The exclusion list also covers
+funding fields. Identifier, URL, free-text, and ZIP-code fields were dropped.
+Historical payment receipts are used separately in the policy backtest.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.82\linewidth]{eda_leakage.png}
+  \caption{Single-feature ROC-AUC for loan fields examined in the leakage audit.}
+  \label{fig:leakage}
+\end{figure}
+
+\subsection{Missingness and feature engineering}
+
+Missingness appeared in 109 of 148 columns in the sampled intermediate table.
+For selected months-since fields, the pipeline treats an absent event date as
+informative, adds a missing-event flag, and fills the interval with 300 months.
+Other fields with more than 50\% missing values, second-applicant and joint
+fields, and constant columns were removed during feature construction. The
+50\% screening rule was applied to the sampled table before the split.
+
+We convert term and employment length to numeric values and encode grade and
+sub-grade ordinally. Engineered features include the FICO-range midpoint,
+credit history length at origination, amount-to-income and annualized
+installment-to-income ratios, and log-transformed annual income. The process
+yields 75 numeric and six categorical features. On the training split, the
+model pipeline fits numeric median imputation with indicators and standard
+scaling, plus categorical most-frequent imputation and one-hot encoding with a
+1\% minimum category frequency. The transformed training matrix has 173
+columns. The fitted transformations are applied to validation and test records.
+
+\section{Model benchmarking}
+
+\subsection{Models and evaluation protocol}
+
+Logistic regression serves as the linear baseline. The single decision tree
+uses depth 8 and a minimum of 100 observations per leaf. Random forest uses
+200 bootstrap trees with depth capped at 16. We benchmark both logistic
+regression and random forest with PCA fitted on the training inputs. Retaining
+95\% of the variance reduces 173 input columns to 50 components. The first two
+components show substantial outcome overlap in the exploratory projection.
+
+The boosting models are AdaBoost (200 depth-2 trees), scikit-learn Gradient
+Boosting (200 depth-3 trees), XGBoost (400 trees, depth 5), LightGBM (400 trees,
+up to 31 leaves per tree), and CatBoost (400 trees, depth 6). The linear and
+tree baselines use balanced weighting, and the three boosting libraries use a
+positive-class weight of roughly 4. AdaBoost and scikit-learn Gradient Boosting
+use their configured training procedures without that class-weight adjustment.
+
+ROC-AUC measures ranking across thresholds. Average precision (AP, exported as
+\texttt{PR-AUC} in the project) summarizes precision--recall performance and has
+a baseline near the positive-class prevalence, 0.1998. The KS statistic is the
+maximum difference between the true- and false-positive rates. Precision,
+recall, and F1 use each model's validation F1-maximizing threshold. The Brier
+score measures mean squared probability error.
+
+\subsection{Held-out results}
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Model performance on the 30,000-loan test set. Brier scores are measured before calibration.}
+  \label{tab:benchmark}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lrrrrrrr@{}}
+    \toprule
+    Model & ROC-AUC & AP & KS & F1 & Recall & Precision & Brier \\
+    \midrule
+    XGBoost                    & \textbf{0.7320} & \textbf{0.4018} & 0.3435 & 0.4509 & 0.6109 & 0.3573 & 0.2049 \\
+    CatBoost                   & 0.7317 & 0.4014 & 0.3426 & 0.4484 & 0.5919 & 0.3609 & 0.2066 \\
+    LightGBM                   & 0.7314 & 0.3999 & 0.3415 & 0.4494 & 0.6475 & 0.3441 & 0.2055 \\
+    Gradient Boosting          & 0.7291 & 0.3987 & 0.3358 & 0.4473 & 0.6246 & 0.3484 & 0.1422 \\
+    Logistic Regression        & 0.7264 & 0.3891 & 0.3386 & 0.4464 & 0.6577 & 0.3378 & 0.2124 \\
+    Random Forest              & 0.7223 & 0.3862 & 0.3294 & 0.4405 & 0.6280 & 0.3392 & 0.1898 \\
+    AdaBoost                   & 0.7216 & 0.3883 & 0.3269 & 0.4402 & 0.6246 & 0.3399 & 0.1674 \\
+    PCA + Logistic Regression  & 0.7206 & 0.3800 & 0.3307 & 0.4406 & 0.6688 & 0.3286 & 0.2142 \\
+    PCA + Random Forest         & 0.7180 & 0.3778 & 0.3258 & 0.4358 & 0.6985 & 0.3167 & 0.1849 \\
+    Decision Tree              & 0.6999 & 0.3559 & 0.2935 & 0.4232 & 0.6290 & 0.3189 & 0.2200 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+XGBoost, CatBoost, and LightGBM were within 0.0007 ROC-AUC of one another
+(Table~\ref{tab:benchmark}). XGBoost detected 61.1\% of observed defaults at
+35.7\% precision using its validation F1 threshold. Logistic regression was
+0.0056 ROC-AUC behind XGBoost. PCA reduced ROC-AUC by 0.0058 for logistic
+regression and 0.0043 for random forest. The retained variance measures
+reconstruction of input variation. The benchmark tests whether that compressed
+representation preserves predictive signal for default.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.96\linewidth]{benchmark_roc_pr.png}
+  \caption{Test ROC and precision--recall curves for the ten models.}
+  \label{fig:benchmark}
+\end{figure}
+
+\section{Additional analyses}
+
+The three selected analyses are data and prediction visualization (B), model
+efficiency (C), and error analysis (E). Each compares the ten benchmarked models.
+
+\subsection{B. Data and prediction visualization}
+
+A t-SNE projection of 4,000 test records showed substantial overlap between
+repaid and defaulted loans. Score distributions by outcome also overlapped
+across the ten models. To assess how well their scores ranked loans, we sorted
+the 30,000 test records by each model's predicted risk, split the ranks into
+ten groups of 3,000 loans, and computed the observed default rate in each group.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.75\linewidth]{B_decile_lift.png}
+  \caption{Observed test default rates by predicted-risk decile. Each model defines its own deciles.}
+  \label{fig:lift}
+\end{figure}
+
+In Figure~\ref{fig:lift}, observed default rates across the ten models ranged
+from 3.9\% to 5.5\% in their lowest-risk deciles and from 43.7\% to 48.3\%
+in their highest-risk deciles. For XGBoost, the rates were 4.1\% and 48.2\%.
+These differences show that the scores rank risk even when individual
+outcomes overlap within risk groups.
+
+\subsection{C. Model efficiency analysis}
+
+Training and prediction timings include fitted-pipeline preprocessing.
+Inference is reported per 1,000 rows, and size is the serialized pipeline in
+decimal megabytes. Table~\ref{tab:efficiency} reports one recorded run.
+The scaling experiment repeats training across subsets from 5,000 to 40,000
+rows and compares those runs with the full training set.
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Runtime and serialized size for the full-data benchmark pipelines.}
+  \label{tab:efficiency}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Model & ROC-AUC & Train (s) & Inference (ms/1,000) & Size (MB) \\
+    \midrule
+    XGBoost                    & 0.7320 &   5.44 &  4.68 &  1.094 \\
+    CatBoost                   & 0.7317 &   9.47 &  4.42 &  0.475 \\
+    LightGBM                   & 0.7314 &   4.59 &  6.09 &  1.429 \\
+    Gradient Boosting          & 0.7291 & 241.84 &  9.35 &  0.300 \\
+    Logistic Regression        & 0.7264 &   6.49 &  3.24 &  0.012 \\
+    Random Forest              & 0.7223 &  20.69 &  7.17 & 75.582 \\
+    AdaBoost                   & 0.7216 & 275.41 & 62.77 &  0.204 \\
+    PCA + Logistic Regression  & 0.7206 &   2.24 &  3.80 &  0.084 \\
+    PCA + Random Forest         & 0.7180 &  23.02 &  6.42 & 72.404 \\
+    Decision Tree              & 0.6999 &   5.83 &  3.34 &  0.044 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The three highest-ranking boosters trained in 4.59--9.47 seconds in this run.
+Scikit-learn Gradient Boosting and AdaBoost each took more than four minutes.
+Random forest used the most storage, with about 944,000 tree nodes and a
+75.6 MB pipeline. Logistic regression had the lowest measured inference time
+and smallest size. It provides a compact comparison point when assessing the
+0.0056 ROC-AUC gain from XGBoost.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.70\linewidth]{C_scaling.png}
+  \caption{Training time by training-set size for the benchmark models, on logarithmic axes.}
+  \label{fig:scaling}
+\end{figure}
+
+\subsection{E. Error analysis}
+
+We applied each model's validation F1-maximizing threshold to the same 30,000
+test loans. Across models, the share of defaults missed ranged from 30.1\%
+to 40.8\%, and the share of repaid loans flagged as defaults ranged from
+26.2\% to 37.6\%. For XGBoost, the model missed 98.4\% of actual defaults
+in grade A and flagged 86.7\% of repaid loans in grade E. Which type of error
+dominated depended on the grade.
+
+\begin{samepage}
+All ten models misclassified 5,584 test loans (18.6\%). They all classified
+15,261 correctly and disagreed on 9,155 (Figure~\ref{fig:error-overlap}).
+
+\begin{itemize}
+  \item \textbf{1,214 missed defaults.} All ten models predicted repayment.
+        The median loan grade was B and the median interest rate was 10.65\%,
+        consistent with a lower-risk profile at origination.
+  \item \textbf{4,370 false alarms.} All ten models predicted default, and
+        these loans were repaid. The median grade was D and the median
+        interest rate was 17.86\%, consistent with a higher-risk profile.
+\end{itemize}
+\end{samepage}
+
+The models rank loans using many of the same inputs, so loans with similar
+origination profiles can receive similar predictions across models. The
+unanimous error count depends on the classification thresholds.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.75\linewidth]{E_n_models_wrong.png}
+  \caption{Number of models that misclassified each test loan.}
+  \label{fig:error-overlap}
+\end{figure}
+
+\section{Extensions}
+
+\subsection{Probability calibration and cost-sensitive lending}
+
+We fit Platt scaling and isotonic regression to validation scores. For
+XGBoost, the raw mean test score was 0.4400 against an observed default rate of
+0.1998. The Brier score improved from 0.2049 to 0.1417 under Platt scaling and
+to 0.1419 under isotonic regression. The policy simulator and lending backtest
+use Platt-scaled probabilities.
+
+For calibrated default probability $p$, approving has expected error cost
+$pC_{\mathrm{FN}}$ and declining has expected error cost
+$(1-p)C_{\mathrm{FP}}$. Under fixed costs and
+$R=C_{\mathrm{FN}}/C_{\mathrm{FP}}$, decline when
+\[
+  p \geq t^* = \frac{1}{1+R}.
+\]
+We also search a threshold grid on validation predictions to minimize
+$(R\,\mathrm{FN}+\mathrm{FP})/n$. As a descriptive check, historical
+test-set cash flows showed an average loss of \$7,266 per default and an
+average gain of \$2,323 per fully paid loan, a 3.1-to-1 ratio. The data
+source for that estimate is also used for the test backtest, so the 3-to-1
+case is a retrospective scenario. The 10-to-1 case comes from the project
+brief.
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Retrospective policies on the held-out accepted loans. Net receipts equal total borrower payments less original principal for the retained loans.}
+  \label{tab:policy}
+  \begin{tabularx}{\linewidth}{@{}Xrrrr@{}}
+    \toprule
+    Policy & Threshold & Approved & Default among approved & Net (\$M) \\
+    \midrule
+    Retain all historical loans        & --   & 100.0\% & 20.0\% & 12.22 \\
+    Decline grades E--G               & --   &  89.8\% & 17.7\% & 13.24 \\
+    XGBoost, raw F1 rule              & 0.53 &  65.8\% & 11.8\% & 17.96 \\
+    XGBoost, calibrated 0.50 rule     & 0.50 &  97.3\% & 18.9\% & 14.48 \\
+    XGBoost, calibrated 3-to-1 rule    & 0.25 &  71.6\% & 12.9\% & 18.58 \\
+    XGBoost, calibrated 10-to-1 rule   & 0.09 &  21.1\% &  5.5\% &  6.23 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+At cost ratios of 2, 3, 5, and 10, the validation-selected thresholds were
+0.32, 0.25, 0.16, and 0.09 respectively. For the 3-to-1 rule, test net
+receipts increased by 52.0\% relative to retaining every historical loan.
+The 10-to-1 rule retained about one fifth of loans, with a lower default rate
+among those retained and substantially lower net receipts. The cash-flow
+calculation excludes funding, servicing, and capital costs.
+
+\paragraph{Memo to the Head of Risk.}
+Evaluate calibrated XGBoost at a threshold of 0.25 in a shadow study. In the
+backtest, the rule retained 71.6\% of loans and flagged 53.8\% of observed
+defaults. Before evaluating a live policy, estimate costs on an independent
+cohort, confirm access to pricing and grade fields at the intended scoring
+stage, and measure calibration and approval outcomes by borrower segment.
+Retain logistic regression as a benchmark for the validation study.
+
+\subsection{Fairness and cross-lender transfer}
+
+At the 0.25 policy threshold, the lowest approval rate divided by the highest
+was 0.78 across income quintiles, 0.82 across home-ownership groups, and 0.76
+across employment-length groups. We included groups with more than 100 records.
+Assessing fairness across protected groups and the full applicant pool would
+require additional data.
+
+For an external transfer check, we aligned 19 features across Lending Club and
+Prosper \cite{prosper}. Prosper contributed 55,084 resolved loans with a 30.9\%
+default rate. Models were fitted on 25,000 Lending Club training records and
+evaluated on a separate Prosper holdout. Logistic regression reached 0.680
+ROC-AUC and XGBoost reached 0.614. Training and evaluating within Prosper
+yielded 0.730 and 0.757 respectively. The shared fields, training samples, and
+source populations differ from the main benchmark, so this is a separate
+transfer experiment.
+
+\section{Streamlit user interface}
+
+\emph{Loan Default Risk Studio} loads the ten serialized pipelines and their
+validation prediction exports. The scoring tab uses the selected pipeline and
+its Platt calibrator to display the estimated probability and a threshold-based
+decision. The model comparison tab displays the benchmark results.
+The policy simulator recalculates the threshold for a chosen cost ratio and
+shows the effect on the test loan book. Batch scoring accepts a Lending Club
+CSV and exports decisions. The gallery shows figures for analyses B, C and E.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.76\linewidth]{ui_score.jpg}
+  \caption{Applicant scoring in Loan Default Risk Studio. The selected pipeline and lending-cost settings are shown alongside the prediction.}
+  \label{fig:interface}
+\end{figure}
+
+\section{Limitations and conclusion}
+
+The benchmark's random split measures performance on historically accepted
+loans with resolved outcomes. Outcomes for rejected applicants are unavailable,
+and recent or long-term loans are selectively observed. The cash-flow backtest
+also uses a single historical portfolio. An independent cohort would provide
+a stronger test of the model rankings and approval rules.
+
+XGBoost gave the strongest observed ranking in the main benchmark, with
+CatBoost and LightGBM close behind. Logistic regression combined competitive
+ranking with a small footprint and the strongest observed transfer to Prosper.
+The risk deciles separated groups with different observed default rates. The
+error analysis showed that the models often struggled with the same loans.
+Calibration materially changed the probabilities used in the policy simulator.
+
+\section*{Reproducibility and project links}
+\addcontentsline{toc}{section}{Reproducibility and project links}
+
+Install the repository's dependencies with \texttt{pip install -r requirements.txt}
+and place both datasets in \texttt{data/} \cite{repository}. Run preprocessing
+and model benchmarking before the selected analyses and policy evaluation.
+Tables in this report use the generated CSVs in \texttt{models/}. Launch the
+interface from the repository root with \texttt{streamlit run app/app.py}.
+
+\begin{thebibliography}{9}
+\addcontentsline{toc}{section}{References}
+\bibitem{repository} Project team. \emph{Loan-Prediction}.
+  \href{https://github.com/Rajdeep-2005/Loan-Prediction}{GitHub repository}.
+\bibitem{lendingclub} Lending Club. \emph{Lending Club Loan Data}, accepted
+  loans, 2007--2018 Q4.
+  \href{https://www.kaggle.com/datasets/wordsforthewise/lending-club}{Kaggle dataset}.
+\bibitem{prosper} Prosper Marketplace. \emph{Prosper Loan Data}.
+  \href{https://www.kaggle.com/datasets/henryokam/prosper-loan-data}{Kaggle dataset}.
+\end{thebibliography}
+
+\end{document}

@@ -160,12 +160,6 @@ def predict_and_time(pipe, X):
     return proba, time.perf_counter() - t0
 
 
-def quick_fit_eval(pipe, X_tr, y_tr, X_te, y_te):
-    """Fit and return only ROC-AUC (used in ablation / robustness loops)."""
-    pipe.fit(X_tr, y_tr)
-    return roc_auc_score(y_te, pipe.predict_proba(X_te)[:, 1])
-
-
 # ============================================================================
 # Cost-sensitive lending
 # ============================================================================
