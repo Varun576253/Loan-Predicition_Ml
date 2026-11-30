@@ -379,5 +379,98 @@ Decision Tree       & 0.6999 & 12.7  & 6.1   & 0.04  & 1 tree, 407 nodes\\
   \item Training time grows roughly linearly with data; the boosting libraries have a fixed start-up cost and scale best.
 \end{itemize}
 
+% ---------------------------------------------------------------------------
+\subsection{D. Robustness and Sensitivity Analysis}\label{sec:robust}
+% ---------------------------------------------------------------------------
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{D_data_reduction}\hfill
+\includegraphics[width=0.49\linewidth]{D_feature_noise}\\[4pt]
+\includegraphics[width=0.49\linewidth]{D_label_noise}\hfill
+\includegraphics[width=0.49\linewidth]{D_stability}
+\caption{Robustness: training-set size (top left), Gaussian noise in input features (top right),
+flipped training labels (bottom left), and stability across CV folds and bootstrap resamples (bottom right).}
+\label{fig:robust}
+\end{figure}
+\begin{itemize}
+  \item \textbf{D1 Data reduction:} boosting libraries gain the most from more data (+0.05 AUC from 5k to 140k rows),
+        logistic regression only +0.02. With $\leq$20k rows simple models are as good or better.
+  \item \textbf{D2 Feature noise:} linear models are the most robust (LR $-0.001$ at $\sigma=0.1$; PCA + LR most stable of all).
+        Tree models are fragile to even tiny noise (XGBoost 0.732 $\to$ 0.713 at $\sigma=0.05$) because many inputs are
+        integers and trees split exactly between them.
+  \item \textbf{D3 Label noise:} with 30\% of labels flipped, LightGBM loses 0.091 and XGBoost 0.078 AUC, but LR only 0.033
+        and Random Forest 0.025. Boosting treats wrong labels as errors to correct and learns the noise; bagging averages it away.
+  \item \textbf{D4 Stability:} the 95\% bootstrap interval of the test AUC is about $\pm$0.007. The intervals of the top five models
+        overlap, so their ranking is not statistically clear-cut; only the Decision Tree is clearly worse. CV standard deviations
+        are 0.003 (boosting libraries) to 0.008 (Decision Tree).
+  \item \textbf{D5 Distribution shift:} models trained on loans up to 2015 lose 0.013--0.026 AUC on 2016--2018 loans, while the default
+        rate rose from 18.5\% to 22.4\% (Figure~\ref{fig:D_time_shift}). Models must be monitored and re-trained.
+\end{itemize}
+\fig[0.75]{D_time_shift}{Models trained on loans issued up to 2015, tested on the same period and on 2016--2018 loans.}
+
+% ---------------------------------------------------------------------------
+\subsection{E. Error Analysis}
+% ---------------------------------------------------------------------------
+\fig{E_error_by_segment}{Error rate of every model by grade, FICO band and income quintile.}
+\begin{itemize}
+  \item \textbf{The kind of error depends on the grade} (Figure~\ref{fig:E_error_type_by_grade}): in grades A--B, 84--98\%
+        of defaulters are \emph{missed}; in grades E--G, 87--93\% of good borrowers are \emph{declined}. Errors concentrate
+        in grades C--D, where good and bad borrowers look most alike.
+  \item \textbf{All models make similar mistakes}: their risk scores have Spearman correlations of 0.83--0.98 (median 0.94).
+        50.5\% of test borrowers are classified correctly by every model and 18.8\% are misclassified by every model
+        (Figure~\ref{fig:E_error_overlap}). Ensembling the models would help little.
+  \item \textbf{Hard cases} (Table~\ref{tab:hard}): ``surprise defaults'' look like excellent borrowers (grade B, 10.6\% rate,
+        FICO 697, DTI 15), while ``unfairly declined'' borrowers look risky (grade D, 17.8\% rate, 60-month term, DTI 22)
+        but repaid. These defaults were probably caused by events after the loan was issued (job loss, illness), which
+        application data cannot capture -- the irreducible error of the problem.
+\end{itemize}
+\begin{figure}[H]\centering
+\includegraphics[width=0.42\linewidth]{E_error_type_by_grade}\hfill
+\includegraphics[width=0.56\linewidth]{E_n_models_wrong}
+\caption{Left: missed defaulters vs.\ declined good borrowers by grade (XGBoost). Right: number of models that misclassify each borrower.}
+\label{fig:E_error_type_by_grade}\label{fig:E_error_overlap}
+\end{figure}
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lrcccccc@{}}
+\toprule
+\textbf{Group (all 10 models agree)} & \textbf{n} & \textbf{Grade} & \textbf{Rate \%} & \textbf{FICO} & \textbf{Income} & \textbf{DTI} & \textbf{Term}\\
+\midrule
+Surprise defaults (all approved)   & 1,188  & B & 10.6 & 697 & 65,000 & 15.4 & 36\\
+Caught defaults (all flagged)      & 2,834  & D & 18.3 & 677 & 58,000 & 22.8 & 60\\
+Unfairly declined (all declined)   & 4,445  & D & 17.8 & 677 & 58,000 & 21.8 & 60\\
+Easy good (all approved)           & 12,319 & B & 9.4  & 707 & 71,060 & 15.1 & 36\\
+\bottomrule
+\end{tabular}
+\caption{Median profile of borrowers on whom all models agree (test set).}
+\label{tab:hard}
+\end{table}
+
+% ---------------------------------------------------------------------------
+\subsection{F. Model Interpretability and Explainability}
+% ---------------------------------------------------------------------------
+\fig[0.95]{F_permutation_importance}{Permutation importance (drop in ROC-AUC $\times$1000 when a feature is shuffled) for every model.}
+\begin{itemize}
+  \item For all tree models the top drivers are \textbf{sub\_grade/grade} and \textbf{term}, followed by loan-to-income,
+        debt-to-income, accounts opened in the last 24 months, employment length and loan amount. The single Decision Tree
+        relies almost entirely on \texttt{grade}.
+  \item \textbf{SHAP} (Figure~\ref{fig:F_shap_beeswarm}) adds the \emph{direction}: a higher sub-grade, a 60-month term,
+        high DTI, high loan-to-income and many recent accounts push the risk up; high FICO, a mortgage and a long time since
+        the last credit inquiry push it down. Waterfall plots (Figure~\ref{fig:F_shap_waterfall_high_risk}) explain single decisions.
+  \item \textbf{Partial dependence} (Figure~\ref{fig:F_partial_dependence}): risk falls with FICO and rises with DTI and loan amount
+        for every model. Trees show steps and plateaus (DTI matters mostly between 10 and 25; the FICO effect flattens above
+        $\approx$760), while logistic regression can only draw straight lines.
+  \item \textbf{Caution -- collinearity.} Logistic regression shows risk \emph{falling} with interest rate and very large
+        importances for pairs such as \texttt{mths\_since\_recent\_inq} / \texttt{\_never}. \texttt{int\_rate} is almost a copy of
+        \texttt{sub\_grade}, and a filled value is 300 exactly when its flag is 1, so the model assigns large opposite
+        coefficients that cancel out. Partial dependence and permutation importance change one feature while keeping its
+        ``twin'' fixed, a combination that never occurs in real data. Correlated features must be interpreted as a group.
+\end{itemize}
+\begin{figure}[H]\centering
+\includegraphics[width=0.48\linewidth]{F_shap_beeswarm}\hfill
+\includegraphics[width=0.50\linewidth]{F_shap_waterfall_high_risk}
+\caption{Left: SHAP summary for LightGBM. Right: SHAP explanation of the riskiest borrower in the sample.}
+\label{fig:F_shap_beeswarm}\label{fig:F_shap_waterfall_high_risk}
+\end{figure}
+\fig[0.95]{F_partial_dependence}{Centred partial dependence of P(default) on six inputs for all models.}
+
 
 \end{document}
