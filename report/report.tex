@@ -261,5 +261,123 @@ Decision Tree             & 0.6999 & 0.3559 & 0.2936 & 0.4233 & 0.629 & 0.319 & 
         default.
 \end{itemize}
 
+% ===========================================================================
+\section{Additional Analyses}
+% ===========================================================================
+All six analyses (A--F) were carried out across all ten models. Experiments that \emph{retrain}
+models use one fixed stratified subset of 25,000 training rows (the same for every model and
+configuration), because sklearn Gradient Boosting and AdaBoost need $\approx$7 minutes per fit on the full
+training set; all experiments are evaluated on the full 30,000-loan test set.
+
+% ---------------------------------------------------------------------------
+\subsection{A. Feature Analysis and Ablation Studies}
+% ---------------------------------------------------------------------------
+\paragraph{A1 -- Group ablation.} Features were grouped into five families and each family was
+removed in turn (Figure~\ref{fig:A_group_ablation}).
+\fig{A_group_ablation}{Test ROC-AUC for each feature configuration (left) and change relative to all features (right).}
+\begin{itemize}
+  \item Removing the \textbf{loan terms} (amount, term, instalment, purpose, loan-to-income) hurts most:
+        $-0.012$ to $-0.019$ AUC.
+  \item Removing \textbf{LC's risk grade} costs $-0.005$ to $-0.013$: the grade is built from the credit file,
+        so other features can partly reconstruct it.
+  \item Income, credit history and debt groups are individually \textbf{redundant} ($\leq$0.006).
+  \item \textbf{Only the 3 grade features} reach AUC $\approx$0.685--0.690 ($\approx$95\% of the full model):
+        our models add about $+0.03$ AUC on top of Lending Club's own grade.
+  \item The \textbf{Decision Tree improves} with fewer features (0.674 $\to$ 0.687), showing that a single tree overfits noisy inputs.
+\end{itemize}
+
+\paragraph{A2 -- Feature selection.} Features were ranked by permutation importance and only the
+top-$k$ were kept. The \textbf{top 10 features give $\approx$98\% of the full AUC} for every model and 40
+features match all 81 (Figure~\ref{fig:A_topk_features}): a much smaller and more explainable model would
+be almost as accurate.
+
+\paragraph{A3 -- Dimensionality reduction.} With 2 principal components the AUC is $\approx$0.53, almost
+random, because the directions of highest variance are unrelated to default (PCA never sees the target).
+Logistic regression recovers its full accuracy at 40--80 components, but \textbf{tree models lose
+accuracy with PCA} (Decision Tree $-0.02$, XGBoost $-0.006$): trees split one original feature at a time,
+and rotated axes mix features together (Figure~\ref{fig:A_pca_components}).
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{A_topk_features}\hfill
+\includegraphics[width=0.49\linewidth]{A_pca_components}
+\caption{Left: ROC-AUC vs.\ number of selected features. Right: ROC-AUC vs.\ number of PCA components (dotted = without PCA).}
+\label{fig:A_topk_features}\label{fig:A_pca_components}
+\end{figure}
+
+\paragraph{A4 -- Missing-value information.} Removing all \texttt{*\_never} flags and missing-indicator
+columns lowers AUC by 0.002--0.003 for the linear and PCA models and by $\approx$0.002 for Random Forest,
+AdaBoost and LightGBM. XGBoost, CatBoost and Gradient Boosting are unaffected because they can split on
+the filled values themselves. Treating missingness as information never hurts and helps the simpler models.
+
+% ---------------------------------------------------------------------------
+\subsection{B. Data and Prediction Visualisation}
+% ---------------------------------------------------------------------------
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\linewidth]{B_tsne}
+\caption{t-SNE projection of 4,000 test borrowers: actual outcome (left) and predicted risk of XGBoost (right).}
+\label{fig:B_tsne}
+\end{figure}
+The t-SNE map (Figure~\ref{fig:B_tsne}) shows no separate cluster of defaulters: they are spread through
+the whole population, which explains why an AUC around 0.73 is a realistic ceiling. The predicted risk
+nevertheless varies smoothly across the map, with low-risk and high-risk regions.
+
+\fig[0.95]{B_proba_distributions}{Distribution of predicted P(default) for repaid (blue) and defaulted (orange) loans, per model (dashed = chosen threshold).}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.55\linewidth]{B_decile_lift}\hfill
+\includegraphics[width=0.43\linewidth]{B_calibration}
+\caption{Left: actual default rate per predicted-risk decile. Right: reliability diagram.}
+\label{fig:B_decile_lift}\label{fig:B_calibration}
+\end{figure}
+\begin{itemize}
+  \item \textbf{Predicted vs.\ actual (lift):} the safest 10\% of borrowers default at $\approx$4--5\%,
+        the riskiest 10\% at $\approx$46--48\%, a ten-fold difference.
+  \item \textbf{Calibration:} because of class weighting, most models over-estimate P(default) (curves below the diagonal);
+        AdaBoost compresses all scores near 0.5. This is corrected in Section~\ref{sec:calib}.
+  \item \textbf{Risk map} (Figure~\ref{fig:B_fico_intrate}): predicted risk increases with the interest rate and
+        decreases with FICO, matching the observed pattern.
+\end{itemize}
+\fig[0.85]{B_fico_intrate}{Interest rate vs.\ FICO: actual outcomes (left) and predicted risk (right).}
+
+% ---------------------------------------------------------------------------
+\subsection{C. Model Efficiency Analysis}
+% ---------------------------------------------------------------------------
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lcrrrl@{}}
+\toprule
+\textbf{Model} & \textbf{ROC-AUC} & \textbf{Train (s)} & \textbf{Inference (ms/1k)} & \textbf{Size (MB)} & \textbf{Structure}\\
+\midrule
+XGBoost             & 0.7320 & 10.1  & 5.6   & 1.09  & 400 trees, 23,814 nodes\\
+CatBoost            & 0.7317 & 12.8  & 4.6   & 0.48  & 400 symmetric trees\\
+LightGBM            & 0.7314 & 8.4   & 10.8  & 1.43  & 400 trees, 24,400 nodes\\
+Gradient Boosting   & 0.7287 & 442.5 & 11.9  & 0.30  & 200 trees, 2,994 nodes\\
+Logistic Regression & 0.7264 & 7.9   & 5.6   & 0.01  & 174 parameters\\
+Random Forest       & 0.7226 & 20.6  & 11.1  & 75.21 & 200 trees, 938,968 nodes\\
+AdaBoost            & 0.7217 & 446.7 & 109.3 & 0.20  & 200 trees, 1,400 nodes\\
+PCA + LR            & 0.7206 & 4.9   & 6.5   & 0.08  & 50 comps + 51 parameters\\
+PCA + RF            & 0.7180 & 46.4  & 10.4  & 72.41 & 50 comps + 200 trees\\
+Decision Tree       & 0.6999 & 12.7  & 6.1   & 0.04  & 1 tree, 407 nodes\\
+\bottomrule
+\end{tabular}
+\caption{Computational cost on the full training set (139,999 rows; AMD Ryzen 7 7840HS, 16 threads). Times include preprocessing.}
+\label{tab:eff}
+\end{table}
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{C_tradeoff}\hfill
+\includegraphics[width=0.49\linewidth]{C_scaling}
+\caption{Left: accuracy vs.\ training time (bubble = model size). Right: training time vs.\ training-set size (log--log).}
+\label{fig:C_tradeoff}\label{fig:C_scaling}
+\end{figure}
+\begin{itemize}
+  \item \textbf{XGBoost, LightGBM and CatBoost} are best \emph{and} cheap (8--13\,s), thanks to histogram-based,
+        multi-threaded tree construction.
+  \item scikit-learn \textbf{Gradient Boosting and AdaBoost} need $\approx$440\,s ($\approx$40$\times$ slower) for equal or
+        lower accuracy: single-threaded, exact split search. AdaBoost is also the slowest at prediction (109\,ms per 1,000 applicants).
+  \item \textbf{Random Forest} is by far the largest model (75\,MB, 0.94 M nodes) because its trees are deep; boosting
+        uses many shallow trees ($\leq$1.4\,MB).
+  \item \textbf{Logistic Regression} (12\,KB, 8\,s) is only 0.006 AUC behind the best model: the best accuracy per unit of cost.
+  \item Training time grows roughly linearly with data; the boosting libraries have a fixed start-up cost and scale best.
+\end{itemize}
+
 
 \end{document}
