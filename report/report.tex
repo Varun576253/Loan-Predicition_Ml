@@ -472,5 +472,158 @@ Easy good (all approved)           & 12,319 & B & 9.4  & 707 & 71,060 & 15.1 & 3
 \end{figure}
 \fig[0.95]{F_partial_dependence}{Centred partial dependence of P(default) on six inputs for all models.}
 
+% ===========================================================================
+\section{Extensions}
+% ===========================================================================
+\subsection{Probability calibration}\label{sec:calib}
+Class weights make the models over-estimate risk: before calibration XGBoost predicts an
+\emph{average} P(default) of 0.44 while the true rate is 0.20. We fitted two calibrators on the
+validation set: \textbf{Platt scaling} (a logistic curve on the score) and \textbf{isotonic regression}
+(a monotonic step function). Both bring the mean prediction to 0.20 and cut the Brier score by about
+30\% (0.205 $\to$ 0.142) \emph{without changing ROC-AUC}, because calibration does not change the
+ranking (Figure~\ref{fig:X_calibration}). After isotonic calibration all ten models reach a Brier score
+of 0.142--0.147.
+\fig[0.5]{X_calibration}{Reliability diagram of XGBoost on the test set before and after calibration.}
+
+\subsection{Cost-sensitive lending}
+\paragraph{Cost ratio from the data.} Because the outcome of every loan is known, we measured the money
+involved (post-loan columns are used here \emph{only} for pricing errors, never as features):
+a defaulted loan loses on average \textbf{\$7,266 (47\% of principal)}, a repaid loan earns
+\textbf{\$2,323 (16\%)}. The data therefore imply a cost ratio of about \textbf{3\,:\,1}, much lower than
+the 10\,:\,1 suggested in the brief. Funding and servicing costs are not in the data and would raise the
+ratio somewhat (perhaps to 4\,:\,1).
+
+\paragraph{Optimal threshold.} The applicant is declined if the calibrated P(default) $\ge t$. Decision
+theory gives $t^* = C_{FP}/(C_{FP}+C_{FN}) = 1/(1+R)$. The threshold minimising expected cost on the validation
+set follows this rule almost exactly (Table~\ref{tab:ratio}), which confirms that the calibrated probabilities
+are trustworthy.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Policy (test set, 30,000 applicants)} & \textbf{Approved} & \textbf{Default rate} & \textbf{Defaulters} & \textbf{Good} & \textbf{Net profit}\\
+ & & \textbf{of approved} & \textbf{declined} & \textbf{declined} & \\
+\midrule
+Approve everyone (LC's decisions)        & 100.0\% & 20.0\% & 0.0\%  & 0.0\%  & \$12.2M\\
+Rule: decline grades E--G                & 89.8\%  & 17.7\% & 20.6\% & 7.6\%  & \$13.2M\\
+Rule: decline grades D--G                & 74.7\%  & 15.1\% & 43.6\% & 20.7\% & \$13.0M\\
+Model, naive 0.5 threshold               & 97.3\%  & 18.9\% & 7.8\%  & 1.5\%  & \$14.5M\\
+Model, cost-optimal at 10:1 ($t$=0.09)    & 21.1\%  & 5.5\%  & 94.2\% & 75.1\% & \$6.2M\\
+\textbf{Model, cost-optimal at 3:1 ($t$=0.25)} & \textbf{71.6\%} & \textbf{12.9\%} & \textbf{53.8\%} & \textbf{22.0\%} & \textbf{\$18.6M}\\
+\bottomrule
+\end{tabular}
+\caption{Lending policies compared on the held-out test loans. ``Net profit'' is the realised
+\texttt{total\_pymnt} $-$ \texttt{loan\_amnt} of the approved loans.}
+\label{tab:policy}
+\end{table}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\textbf{Cost ratio $R$} & 1 & 2 & 3 & 4 & 5 & 10 & 20 & 30\\
+\midrule
+Optimal threshold (validation) & 0.50 & 0.32 & 0.25 & 0.20 & 0.16 & 0.09 & 0.05 & 0.03\\
+Theory $1/(1+R)$               & 0.50 & 0.33 & 0.25 & 0.20 & 0.17 & 0.09 & 0.05 & 0.03\\
+Approval rate                  & 97\% & 84\% & 72\% & 55\% & 46\% & 21\% & 10\% & 4\%\\
+Default rate of approved       & 18.9\% & 15.4\% & 12.9\% & 10.2\% & 8.8\% & 5.5\% & 4.1\% & 2.6\%\\
+Realised net profit (\$M)      & 14.5 & 18.5 & \textbf{18.6} & 16.0 & 13.6 & 6.2 & 2.5 & 0.9\\
+\bottomrule
+\end{tabular}
+\caption{How the optimal threshold and the loan book change with the cost ratio.}
+\label{tab:ratio}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.98\linewidth]{X_cost_ratio_sensitivity}
+\caption{Optimal threshold vs.\ cost ratio (left) and its effect on approval and default rates (right).}
+\label{fig:X_cost_ratio_sensitivity}
+\end{figure}
+
+\paragraph{Findings.} At the brief's 10\,:\,1 ratio the model approves only 21\% of applicants and,
+although it rejects 94\% of future defaulters, it also turns away three quarters of good borrowers, so the
+approved book earns \emph{half} the profit of approving everyone. At the data-driven 3\,:\,1 ratio the
+model approves 72\%, lowers the default rate of the approved book from 20.0\% to 12.9\%, and earns
+\textbf{\$18.6M instead of \$12.2M (+52\%)}, more than any grade-based rule. Realised profit peaks at
+$R=2$--$3$, the same ratio measured from the cash flows: two independent routes give the same answer.
+The threshold is a \emph{business} decision, and getting the cost ratio right matters more than the last
+0.001 of AUC.
+
+\subsection{Memo to the Head of Risk}
+\begin{center}
+\fbox{\begin{minipage}{0.93\linewidth}\small
+\textbf{To:} Head of Risk \quad \textbf{From:} Credit Analytics Team \quad \textbf{Re:} Model-based approval threshold\\[4pt]
+\textbf{Recommendation.} Score every applicant with the calibrated XGBoost model and \textbf{decline when the
+probability of default is $\geq$ 0.25}. This threshold minimises expected cost at a loss ratio of
+\textbf{3\,:\,1}, the ratio measured from Lending Club's own cash flows (a default loses $\approx$47\% of
+principal, a repaid loan earns $\approx$16\%).\\[4pt]
+\textbf{Impact} (back-test on 30,000 held-out loans): approves \textbf{72\%} of applicants and declines 54\% of
+those who later defaulted; the default rate of the approved book falls from \textbf{20.0\% to 12.9\%}; realised
+net profit is \textbf{\$18.6M vs.\ \$12.2M} when approving everyone (+52\%), and better than the rule
+``decline grades E--G'' (\$13.2M).\\[4pt]
+\textbf{Why not 10\,:\,1?} At 10\,:\,1 the optimal threshold is 0.09: only 21\% of applicants would be approved and
+profit would fall to \$6.2M. The lender would avoid losses by refusing most good customers.\\[4pt]
+\textbf{Sensitivity.} The threshold must follow the cost ratio ($t^*\approx1/(1+R)$): 0.16 at 5\,:\,1 (approve 46\%),
+0.09 at 10\,:\,1 (approve 21\%). Finance should confirm the ratio after adding funding and servicing costs; at
+4\,:\,1 the threshold would be 0.20.\\[4pt]
+\textbf{Caveats.} (1) The model only saw loans Lending Club had already approved (\emph{reject inference}): its
+estimates for very risky applicants are untested. (2) Accuracy drops on newer loans (AUC $-$0.015 on 2016--18) --
+re-train at least yearly and monitor. (3) Creditworthy low-income applicants are declined more often (see
+fairness check) -- review for fair-lending compliance before deployment.
+\end{minipage}}
+\end{center}
+
+\subsection{Fairness check}
+Lending Club does not record protected attributes (gender, race, age), so legal fairness cannot be tested
+directly. We compared decisions of the recommended policy across income quintiles, home ownership and
+employment length (a weak proxy for age), see Figure~\ref{fig:X_fairness}.
+\begin{itemize}
+  \item Approval-rate ratios (lowest/highest group) are 0.78 (income), 0.82 (home ownership) and 0.76
+        (employment length), close to the ``80\% rule'' used in US fair-lending practice.
+  \item More importantly, \textbf{creditworthy low-income borrowers are declined about twice as often} as
+        creditworthy high-income borrowers (false-positive rate 29\% vs.\ 13\%), and renters more often than
+        mortgage holders (29\% vs.\ 17\%). Part of this reflects genuine differences in risk (default rate 24\%
+        vs.\ 16\%), but it is exactly the kind of gap a fair-lending review would examine.
+\end{itemize}
+\fig[0.95]{X_fairness}{Approval rate and false-positive rate (good borrowers declined) by group at the recommended threshold.}
+
+\subsection{Generalisation to another lender (Prosper)}\label{sec:prosper}
+The two lenders record different variables, so we mapped the \textbf{19 features both share} (loan amount,
+term, rate, instalment, income, DTI, FICO, employment length, inquiries, public records, revolving balance,
+bank-card utilisation, open and total accounts, current delinquencies, credit-history length, home ownership,
+loan-to-income and instalment-to-income). From 113,937 Prosper loans we kept the 55,084 finished ones
+(default rate 30.9\%). Each model was trained on Lending Club (25k subset, shared features only) and tested on
+Lending Club and on Prosper, and compared with the same model trained on Prosper itself (70/30 split).
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{LC $\to$ LC} & \textbf{LC $\to$ Prosper} & \textbf{Prosper $\to$ Prosper} & \textbf{Transfer gap}\\
+\midrule
+XGBoost             & 0.701 & 0.614 & 0.757 & $-$0.143\\
+CatBoost            & 0.699 & 0.613 & 0.757 & $-$0.144\\
+LightGBM            & 0.698 & 0.654 & 0.757 & $-$0.102\\
+Gradient Boosting   & 0.710 & 0.670 & 0.753 & $-$0.083\\
+Logistic Regression & 0.709 & \textbf{0.680} & 0.731 & $-$0.050\\
+Random Forest       & 0.707 & 0.673 & 0.751 & $-$0.078\\
+AdaBoost            & 0.707 & 0.679 & 0.738 & $-$0.059\\
+PCA + LR            & 0.707 & \textbf{0.680} & 0.725 & \textbf{$-$0.045}\\
+PCA + RF            & 0.703 & 0.667 & 0.737 & $-$0.070\\
+Decision Tree       & 0.681 & 0.636 & 0.720 & $-$0.084\\
+\bottomrule
+\end{tabular}
+\caption{ROC-AUC when training on one lender and testing on another (19 shared features).}
+\label{tab:xl}
+\end{table}
+\begin{itemize}
+  \item Every model loses accuracy at the new lender. The populations differ: Prosper loans are much smaller
+        (\$4,500 vs.\ \$12,000 median), more expensive (19\% vs.\ 13\% rate) and default more often (31\% vs.\ 20\%).
+  \item \textbf{The ranking of models flips.} In-domain the boosting libraries are best (0.757), but they transfer
+        \emph{worst} (XGBoost, CatBoost $\approx$0.61). Logistic regression transfers best (0.680): its smooth,
+        monotonic rules carry over, while boosted trees learn sharp thresholds specific to Lending Club (e.g.\ the
+        exact interest-rate bands of its grades).
+  \item A credit model must be re-trained, or at least re-calibrated, for each lender; for a new market with little
+        data a simple, regularised model is the safer starting point.
+\end{itemize}
+
 
 \end{document}
